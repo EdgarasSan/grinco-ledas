@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="lt">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grinčo trukdis Nr. 6: Pėdsakai ant ledo</title>
+<meta name="claude:search" content="Kalėdinis naršyklės žaidimas ant užšalusio ežero tinklelio. Žaidėjas neša dovaną per ledą, eidamas tik žaliais pėdsakais; kitų spalvų pėdsakai ir tuščias ledas sutrūkinėja ir lūžta. Trys lygiai, paskutiniame pūga užpusto pėdsakus. Panašu į atminties ir kelio paieškos galvosūkį.">
+
+<style>
+  :root { --bg:#0c1a2e; --panel:#13284a; --txt:#e8f1ff; --acc:#3bd15a; --red:#e2414b; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; background:radial-gradient(ellipse at top,#1d3a66,var(--bg) 70%);
+         color:var(--txt); font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+         display:flex; flex-direction:column; align-items:center; padding:14px; }
+  h1 { margin:4px 0 2px; font-size:clamp(18px,3vw,26px); text-align:center; }
+  .sub { margin:0 0 10px; opacity:.8; font-size:14px; text-align:center; max-width:780px; }
+  .hud { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; justify-content:center;
+         background:var(--panel); padding:8px 14px; border-radius:12px; margin-bottom:10px; font-size:15px; }
+  .hud b { color:#fff; }
+  button { background:#24467a; color:#fff; border:1px solid #3d659f; border-radius:8px; padding:6px 11px;
+           font:inherit; font-size:14px; cursor:pointer; }
+  button:hover { background:#2f5895; }
+  button.on { background:var(--acc); border-color:#2a9c42; color:#06240f; }
+  .wrap { position:relative; width:100%; max-width:820px; }
+  canvas { display:block; width:100%; height:auto; border-radius:14px; box-shadow:0 10px 40px #0008; touch-action:none; }
+  .overlay { position:absolute; inset:0; display:none; align-items:center; justify-content:center;
+             background:#071224cc; border-radius:14px; text-align:center; padding:20px; }
+  .overlay.show { display:flex; }
+  .box { background:var(--panel); padding:22px 26px; border-radius:14px; max-width:440px; border:1px solid #3d659f; }
+  .box h2 { margin:0 0 8px; }
+  .box p { margin:6px 0 14px; line-height:1.45; }
+  .pad { display:grid; grid-template-columns:repeat(3,52px); gap:6px; margin-top:12px; }
+  .pad button { height:48px; font-size:20px; padding:0; }
+  .legend { display:flex; gap:14px; flex-wrap:wrap; justify-content:center; font-size:13px; opacity:.85; margin-top:10px; }
+  .dot { display:inline-block; width:12px; height:12px; border-radius:50%; vertical-align:-1px; margin-right:4px; }
+</style>
+</head>
+<body>
+<h1>Grinčo trukdis Nr. 6: Pėdsakai ant ledo</h1>
+<p class="sub">Grinčas perėjo užšalusį ežerą ir paliko pėdsakus. Saugu eiti <b style="color:var(--acc)">tik žaliais pėdsakais</b> – kitur ledas sutrūkinėja ir lūžta. Nunešk dovaną į kitą krantą!</p>
+
+<div class="hud">
+  <span>Lygis: <b id="lvl">1</b>/3 <span id="lvlName" style="opacity:.75"></span></span>
+  <span>Gyvybės: <b id="lives"></b></span>
+  <span>Žingsniai: <b id="steps">0</b></span>
+  <span id="hintWrap" style="display:none">Užuominos: <b id="hints">2</b></span>
+  <button id="btnHint" style="display:none">Nupūsti sniegą (H)</button>
+  <button id="btnZones">Rodyti zonas</button>
+  <button id="btnNew">Naujas ežeras</button>
+  <button id="btnSound" class="on">Garsas</button>
+</div>
+
+<div class="wrap">
+  <canvas id="c" width="784" height="448"></canvas>
+  <div class="overlay show" id="ov">
+    <div class="box">
+      <h2 id="ovTitle">Pėdsakai ant ledo</h2>
+      <p id="ovText">Eik rodyklėmis / WASD arba spausk gretimą langelį.<br>Žali pėdsakai – tvirtas ledas. Mėlyni, violetiniai ir pilki – Grinčo apgaulė: ten ledas lūžta.</p>
+      <button id="ovBtn">Pradėti</button>
+    </div>
+  </div>
+</div>
+
+<div class="pad">
+  <span></span><button data-d="0,-1">▲</button><span></span>
+  <button data-d="-1,0">◀</button><button data-d="0,1">▼</button><button data-d="1,0">▶</button>
+</div>
+
+<div class="legend">
+  <span><span class="dot" style="background:#3bd15a"></span>saugu</span>
+  <span><span class="dot" style="background:#4aa3ff"></span><span class="dot" style="background:#b06bff"></span><span class="dot" style="background:#9aa6b8"></span>lūžta</span>
+  <span><span class="dot" style="background:#bfe6ff"></span>be pėdsakų – lūžta</span>
+</div>
+
+<script>
+// ===== Nustatymai =====
+const COLS = 14, ROWS = 8, T = 56;            // ežero tinklelis, langelio dydis
+const SAFE_COLOR = '#3bd15a';                 // vienintelė saugi spalva
+const DECOY_COLORS = ['#4aa3ff', '#b06bff', '#9aa6b8'];
+const CRACK_TIME = 0.6;                       // kiek sekundžių ledas traška prieš lūždamas
+const LEVELS = [
+  { name: 'Ramus ledas',     decoys: 3, blizzard: false },
+  { name: 'Painūs pėdsakai', decoys: 7, blizzard: false },
+  { name: 'Pūga',            decoys: 9, blizzard: true  },
+];
+const MAX_LIVES = 3;
+
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const $ = id => document.getElementById(id);
+
+let level = 0, lives = MAX_LIVES, steps = 0, hints = 2;
+let grid, startRow, player, particles = [], state = 'menu';
+let showZones = false, sound = true, levelTime = 0, hintTimer = 0, flash = 0;
+
+// ===== Garsas =====
+let ac;
+function beep(freq, dur, type = 'sine', vol = 0.15, slide = 0) {
+  if (!sound) return;
+  try {
+    ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+    const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime;
+    o.type = type; o.frequency.setValueAtTime(freq, t);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), t + dur);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g).connect(ac.destination); o.start(t); o.stop(t + dur);
+  } catch (e) {}
+}
+const sfx = {
+  step:  () => beep(520 + Math.random() * 80, 0.06, 'triangle', 0.06),
+  crack: () => { beep(1800, 0.05, 'square', 0.05); setTimeout(() => beep(1300, 0.05, 'square', 0.05), 120); setTimeout(() => beep(900, 0.07, 'square', 0.05), 260); },
+  splash:() => beep(300, 0.5, 'sawtooth', 0.12, -250),
+  win:   () => [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, 0.18, 'triangle', 0.12), i * 110)),
+};
+
+// ===== Ežero generavimas =====
+const rnd = n => Math.floor(Math.random() * n);
+const key = (r, c) => r + ',' + c;
+
+function buildLake() {
+  grid = [];
+  for (let r = 0; r < ROWS; r++) {
+    grid.push([]);
+    for (let c = 0; c < COLS; c++) {
+      const shore = c === 0 || c === COLS - 1;
+      grid[r].push({ type: shore ? 'shore' : 'ice', safe: shore, foot: null, state: 'ok', t: 0, shade: Math.random() });
+    }
+  }
+  // 1) Saugus (žalias) kelias iš kairės į dešinę
+  const path = [];
+  let r = rnd(ROWS);
+  startRow = r;
+  for (let c = 1; c <= COLS - 2; c++) {
+    path.push([r, c]);
+    if (c < COLS - 2 && Math.random() < 0.6) {
+      const target = rnd(ROWS);
+      const s = Math.sign(target - r);
+      while (r !== target) { r += s; path.push([r, c]); }
+    }
+  }
+  const onPath = new Set(path.map(([a, b]) => key(a, b)));
+  path.forEach(([pr, pc], i) => {
+    const nx = path[i + 1] || [pr, pc + 1];
+    const cell = grid[pr][pc];
+    cell.safe = true;
+    cell.foot = { color: SAFE_COLOR, dx: nx[1] - pc, dy: nx[0] - pr };
+  });
+  // 2) Apgaulingi pėdsakai – atšakos kitomis spalvomis (ten ledas lūžta)
+  const used = new Set(onPath);
+  const n = LEVELS[level].decoys;
+  for (let k = 0, tries = 0; k < n && tries < 200; tries++) {
+    const [br, bc] = path[rnd(path.length)];
+    const color = DECOY_COLORS[rnd(DECOY_COLORS.length)];
+    const len = 2 + rnd(4);
+    let cr = br, cc = bc; const walk = [];
+    for (let s = 0; s < len; s++) {
+      const opts = [[0, 1], [0, -1], [1, 0], [-1, 0]].filter(([dy, dx]) => {
+        const nr = cr + dy, nc = cc + dx;
+        return nr >= 0 && nr < ROWS && nc >= 1 && nc <= COLS - 2 && !used.has(key(nr, nc)) && !walk.some(w => w[0] === nr && w[1] === nc);
+      });
+      if (!opts.length) break;
+      const [dy, dx] = opts[rnd(opts.length)];
+      cr += dy; cc += dx; walk.push([cr, cc, dy, dx]);
+    }
+    if (walk.length < 2) continue;
+    walk.forEach(([wr, wc], i) => {
+      const nx = walk[i + 1];
+      const d = nx ? [nx[2], nx[3]] : [walk[i][2], walk[i][3]];
+      grid[wr][wc].foot = { color, dx: d[1], dy: d[0] };
+      used.add(key(wr, wc));
+    });
+    k++;
+  }
+}
+
+function resetPlayer() {
+  player = { r: startRow, c: 0, x: 0, y: startRow * T, fromX: 0, fromY: startRow * T,
+             moveT: 1, sink: 0, frozen: false, face: 1 };
+}
+
+function startLevel(regen = true) {
+  if (regen) buildLake();
+  resetPlayer();
+  steps = 0; levelTime = 0; hintTimer = 0; hints = 2; particles = [];
+  state = 'play';
+  updateHud();
+}
+
+// ===== Judėjimas =====
+function tryMove(dx, dy) {
+  if (state !== 'play' || player.frozen || player.moveT < 1) return;
+  const nr = player.r + dy, nc = player.c + dx;
+  if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) return;
+  if (grid[nr][nc].state === 'hole') return;           // į eketę neisi
+  if (dx) player.face = dx;
+  player.fromX = player.x; player.fromY = player.y;
+  player.r = nr; player.c = nc; player.moveT = 0;
+  steps++; updateHud(); sfx.step();
+}
+
+function onArrive() {
+  const cell = grid[player.r][player.c];
+  if (player.c === COLS - 1) return winLevel();
+  if (cell.type === 'ice' && !cell.safe) {               // NE žalias pėdsakas → lūžta
+    cell.state = 'crack'; cell.t = 0; player.frozen = true; sfx.crack();
+  }
+}
+
+function breakIce(cell, r, c) {
+  cell.state = 'hole'; sfx.splash(); flash = 0.35;
+  for (let i = 0; i < 26; i++) {
+    const a = Math.random() * Math.PI * 2, v = 40 + Math.random() * 120;
+    particles.push({ x: c * T + T / 2, y: r * T + T / 2, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 60,
+                     life: 0.7 + Math.random() * 0.4, ice: Math.random() < 0.5 });
+  }
+  player.sink = 0.0001;
+}
+
+function afterFall() {
+  lives--;
+  updateHud();
+  if (lives <= 0) {
+    state = 'over';
+    overlay('Ledas neatlaikė!', 'Grinčas kikena savo oloje. Pabandyk dar kartą – šįkart sek tik žaliais pėdsakais.', 'Bandyti dar', () => { lives = MAX_LIVES; startLevel(true); });
+  } else {
+    resetPlayer();                                        // eketės lieka – tai jau žinomos pavojingos vietos
+  }
+}
+
+function winLevel() {
+  state = 'won'; sfx.win();
+  if (level < LEVELS.length - 1) {
+    overlay('Perėjai ežerą!', `Dovana saugi. Žingsnių: ${steps}. Kitas lygis – „${LEVELS[level + 1].name}“.`, 'Toliau', () => { level++; startLevel(true); });
+  } else {
+    overlay('Grinčo pėdsakai įveikti! 🎁', `Visi trys ežerai perėjti. Paskutinio lygio žingsnių: ${steps}.`, 'Žaisti iš naujo', () => { level = 0; lives = MAX_LIVES; startLevel(true); });
+  }
+}
+
+// ===== Atnaujinimas =====
+function update(dt) {
+  if (state === 'play') levelTime += dt;
+  if (hintTimer > 0) hintTimer -= dt;
+  if (flash > 0) flash -= dt;
+
+  if (player.moveT < 1) {
+    player.moveT = Math.min(1, player.moveT + dt / 0.14);
+    const e = 1 - Math.pow(1 - player.moveT, 3);
+    player.x = player.fromX + (player.c * T - player.fromX) * e;
+    player.y = player.fromY + (player.r * T - player.fromY) * e;
+    if (player.moveT === 1) onArrive();
+  }
+
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    const cell = grid[r][c];
+    if (cell.state === 'crack') { cell.t += dt; if (cell.t >= CRACK_TIME) breakIce(cell, r, c); }
+    else if (cell.state === 'hole') cell.t += dt;
+  }
+
+  if (player.sink > 0) {
+    player.sink += dt / 0.7;
+    if (player.sink >= 1) { player.sink = 0; afterFall(); }
+  }
+
+  particles.forEach(p => { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 300 * dt; p.life -= dt; });
+  particles = particles.filter(p => p.life > 0);
+}
+
+// Pūgos lygyje pėdsakus užpusto po 5 s
+function footAlpha() {
+  if (!LEVELS[level].blizzard || hintTimer > 0) return 1;
+  return Math.max(0.13, 1 - Math.max(0, levelTime - 5) / 2);
+}
+
+// ===== Piešimas =====
+function drawTile(r, c, cell) {
+  const x = c * T, y = r * T;
+  if (cell.type === 'shore') {
+    ctx.fillStyle = cell.shade > 0.5 ? '#f4f8ff' : '#eaf1fb';
+    ctx.fillRect(x, y, T, T);
+    ctx.fillStyle = '#d5e2f3';
+    for (let i = 0; i < 3; i++) ctx.fillRect(x + ((cell.shade * 97 + i * 19) % (T - 6)), y + ((cell.shade * 53 + i * 23) % (T - 6)), 4, 3);
+    return;
+  }
+  if (cell.state === 'hole') {
+    ctx.fillStyle = '#0b2b4a'; ctx.fillRect(x, y, T, T);
+    ctx.strokeStyle = 'rgba(120,190,255,.35)'; ctx.lineWidth = 2;
+    const rr = ((cell.t * 18) % 22) + 4;
+    ctx.beginPath(); ctx.ellipse(x + T / 2, y + T / 2, rr, rr * 0.6, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = 'rgba(220,240,255,.85)';                // ledo šukės kraštuose
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 12, y); ctx.lineTo(x, y + 10); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(x + T, y + T); ctx.lineTo(x + T - 14, y + T); ctx.lineTo(x + T, y + T - 9); ctx.fill();
+    return;
+  }
+  const g = ctx.createLinearGradient(x, y, x + T, y + T);
+  g.addColorStop(0, cell.shade > 0.5 ? '#c8ecff' : '#bfe6ff');
+  g.addColorStop(1, '#9fd4f5');
+  ctx.fillStyle = g; ctx.fillRect(x, y, T, T);
+  ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(x + 8 + cell.shade * 10, y + 10); ctx.lineTo(x + 22 + cell.shade * 10, y + 6); ctx.stroke();
+  ctx.strokeStyle = 'rgba(80,140,190,.25)'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, T - 1, T - 1);
+
+  if (showZones) {
+    ctx.fillStyle = cell.safe ? 'rgba(59,209,90,.28)' : 'rgba(226,65,75,.22)';
+    ctx.fillRect(x, y, T, T);
+  }
+  if (cell.state === 'crack') drawCracks(x, y, cell.t / CRACK_TIME, cell.shade);
+}
+
+function drawCracks(x, y, k, seed) {
+  ctx.save(); ctx.translate(x + T / 2, y + T / 2);
+  if (k > 0.3) ctx.translate((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3);
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+  for (let i = 0; i < 7; i++) {
+    const a = seed * 6 + i * 0.9, len = (T / 2) * Math.min(1, k * 1.4);
+    ctx.beginPath(); ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(a) * len * 0.5, Math.sin(a) * len * 0.5);
+    ctx.lineTo(Math.cos(a + 0.3) * len, Math.sin(a + 0.3) * len);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawFoot(r, c, f, alpha) {
+  const cx = c * T + T / 2, cy = r * T + T / 2;
+  const ang = Math.atan2(f.dy, f.dx);
+  ctx.save(); ctx.globalAlpha = alpha; ctx.translate(cx, cy); ctx.rotate(ang);
+  // dvi pėdos: kairė šiek tiek atgal, dešinė į priekį
+  [[-8, -8], [8, 8]].forEach(([along, side]) => {
+    ctx.save(); ctx.translate(along, side);
+    ctx.fillStyle = f.color; ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.ellipse(0, 0, 9, 5.5, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    for (let t = -1; t <= 1; t++) {                       // pirštai
+      ctx.beginPath(); ctx.arc(11, t * 3.6, 2.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    ctx.restore();
+  });
+  ctx.restore();
+}
+
+function drawGift() {
+  const x = (COLS - 1) * T + T / 2, y = ROWS * T / 2;
+  ctx.save(); ctx.translate(x, y + Math.sin(performance.now() / 400) * 2);
+  ctx.fillStyle = '#e2414b'; ctx.fillRect(-16, -12, 32, 28);
+  ctx.fillStyle = '#ffd54a'; ctx.fillRect(-3, -12, 6, 28); ctx.fillRect(-16, -1, 32, 6);
+  ctx.fillStyle = '#c9303a'; ctx.fillRect(-18, -18, 36, 8);
+  ctx.fillStyle = '#ffd54a'; ctx.fillRect(-3, -18, 6, 8);
+  ctx.beginPath(); ctx.ellipse(-7, -22, 7, 4, -0.4, 0, Math.PI * 2); ctx.ellipse(7, -22, 7, 4, 0.4, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = 'rgba(30,60,100,.7)'; ctx.font = 'bold 11px system-ui'; ctx.textAlign = 'center';
+  ctx.fillText('TIKSLAS', x, y + 38);
+  ctx.fillText('STARTAS', T / 2, startRow * T + T + 12 > ROWS * T ? startRow * T - 4 : startRow * T + T + 12);
+}
+
+function drawPlayer() {
+  const k = player.sink;
+  const x = player.x + T / 2, y = player.y + T / 2 + k * 14;
+  const bob = player.moveT < 1 ? Math.sin(player.moveT * Math.PI) * -4 : 0;
+  ctx.save(); ctx.translate(x, y + bob);
+  if (k > 0) { ctx.globalAlpha = 1 - k; ctx.scale(1 - k * 0.4, 1 - k * 0.4); }
+  if (player.frozen && !k) ctx.translate((Math.random() - 0.5) * 2, 0);
+  ctx.fillStyle = 'rgba(0,0,0,.18)'; ctx.beginPath(); ctx.ellipse(0, 18, 13, 4, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#c62f3a'; ctx.beginPath(); ctx.roundRect(-11, -2, 22, 20, 6); ctx.fill();   // striukė
+  ctx.fillStyle = '#5a3a1e'; ctx.fillRect(-11, 8, 22, 3);                                         // diržas
+  ctx.fillStyle = '#ffd9b5'; ctx.beginPath(); ctx.arc(0, -10, 10, 0, Math.PI * 2); ctx.fill();    // galva
+  ctx.fillStyle = '#222';                                                                         // akys žiūri judėjimo kryptimi
+  [0, 6].forEach(ex => { ctx.beginPath(); ctx.arc(ex * player.face - player.face, -11, 1.6, 0, Math.PI * 2); ctx.fill(); });
+  ctx.fillStyle = '#c62f3a'; ctx.beginPath(); ctx.moveTo(-10, -15); ctx.lineTo(10, -15); ctx.lineTo(-6 * player.face, -32); ctx.fill(); // kepurė
+  ctx.fillStyle = '#fff'; ctx.fillRect(-11, -17, 22, 4);
+  ctx.beginPath(); ctx.arc(-6 * player.face, -32, 3.5, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ffd54a'; ctx.fillRect(9 * player.face - 5, 0, 10, 9);                         // dovanėlė rankose
+  ctx.restore();
+}
+
+function draw() {
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) drawTile(r, c, grid[r][c]);
+  const fa = footAlpha();
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    const cell = grid[r][c];
+    if (cell.foot && cell.state === 'ok') drawFoot(r, c, cell.foot, fa);
+  }
+  if (LEVELS[level].blizzard && fa < 1) {                    // pūgos šydas
+    ctx.fillStyle = `rgba(235,245,255,${0.12 * (1 - fa)})`; ctx.fillRect(0, 0, cv.width, cv.height);
+    const t = performance.now() / 1000;
+    ctx.fillStyle = 'rgba(255,255,255,.8)';
+    for (let i = 0; i < 70; i++) {
+      const sx = (i * 137 + t * 90) % cv.width, sy = (i * 71 + t * (40 + (i % 5) * 12)) % cv.height;
+      ctx.fillRect(sx, sy, 2, 2);
+    }
+  }
+  drawGift();
+  drawPlayer();
+  particles.forEach(p => {
+    ctx.globalAlpha = Math.max(0, p.life);
+    ctx.fillStyle = p.ice ? '#e6f6ff' : '#5fb3ff';
+    ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
+  });
+  ctx.globalAlpha = 1;
+  if (flash > 0) { ctx.fillStyle = `rgba(120,200,255,${flash})`; ctx.fillRect(0, 0, cv.width, cv.height); }
+}
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  update(dt); draw();
+  requestAnimationFrame(loop);
+}
+
+// ===== Sąsaja =====
+function updateHud() {
+  $('lvl').textContent = level + 1;
+  $('lvlName').textContent = '– ' + LEVELS[level].name;
+  $('lives').textContent = '❤'.repeat(Math.max(0, lives)) + '♡'.repeat(MAX_LIVES - Math.max(0, lives));
+  $('steps').textContent = steps;
+  const bz = LEVELS[level].blizzard;
+  $('hintWrap').style.display = $('btnHint').style.display = bz ? '' : 'none';
+  $('hints').textContent = hints;
+}
+
+let ovAction = null;
+function overlay(title, text, btn, action) {
+  $('ovTitle').textContent = title; $('ovText').textContent = text; $('ovBtn').textContent = btn;
+  ovAction = action; $('ov').classList.add('show');
+}
+$('ovBtn').onclick = () => { $('ov').classList.remove('show'); const a = ovAction; ovAction = null; a && a(); };
+ovAction = () => startLevel(true);
+
+function useHint() {
+  if (!LEVELS[level].blizzard || hints <= 0 || state !== 'play') return;
+  hints--; hintTimer = 2; updateHud(); beep(880, 0.15, 'sine', 0.08);
+}
+
+const DIRS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
+               a: [-1, 0], d: [1, 0], w: [0, -1], s: [0, 1] };
+addEventListener('keydown', e => {
+  const d = DIRS[e.key] || DIRS[e.key.toLowerCase()];
+  if (d) { e.preventDefault(); tryMove(d[0], d[1]); }
+  if (e.key.toLowerCase() === 'h') useHint();
+  if (e.key === 'Enter' && $('ov').classList.contains('show')) $('ovBtn').click();
+});
+document.querySelectorAll('.pad button').forEach(b => b.onclick = () => { const [dx, dy] = b.dataset.d.split(',').map(Number); tryMove(dx, dy); });
+cv.addEventListener('pointerdown', e => {
+  const rect = cv.getBoundingClientRect();
+  const c = Math.floor((e.clientX - rect.left) / rect.width * COLS);
+  const r = Math.floor((e.clientY - rect.top) / rect.height * ROWS);
+  const dx = c - player.c, dy = r - player.r;
+  if (Math.abs(dx) + Math.abs(dy) === 1) tryMove(dx, dy);
+});
+$('btnZones').onclick = () => { showZones = !showZones; $('btnZones').classList.toggle('on', showZones); };
+$('btnNew').onclick = () => { $('ov').classList.remove('show'); startLevel(true); };
+$('btnSound').onclick = () => { sound = !sound; $('btnSound').classList.toggle('on', sound); };
+$('btnHint').onclick = useHint;
+
+// pirmas ežeras piešiamas fone, kol rodomas pradžios langas
+buildLake(); resetPlayer(); updateHud();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
